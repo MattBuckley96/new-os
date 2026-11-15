@@ -11,6 +11,9 @@ typedef struct {
     void* memory;
 } VideoBuffer;
 
+// TODO: try and make this not global
+static VideoBuffer globalFrontbuffer;
+
 // NOTE: needed for clang
 void* memset(void* address, int value, unsigned int size)
 {
@@ -72,6 +75,7 @@ static void read_sectors(unsigned int address, void* buffer, unsigned int count)
 static void render_glyph(VideoBuffer* framebuffer, char c,
                          int x, int y, int scale, unsigned int color)
 {
+#if 0
     if (c == ',')
     {
         y += 4*scale;
@@ -81,6 +85,7 @@ static void render_glyph(VideoBuffer* framebuffer, char c,
     {
         y++;
     }
+#endif
     
     int glyphWidth = GLYPH_WIDTH;
     int glyphHeight = GLYPH_HEIGHT;
@@ -96,7 +101,8 @@ static void render_glyph(VideoBuffer* framebuffer, char c,
         for (int bit = 0; bit < scaledGlyphWidth; bit++)
         {
             int glpyhX = bit / scale;
-            int bitPos = (glyphWidth - (glpyhX));
+            //int bitPos = (glyphWidth - (glpyhX));
+            int bitPos = glpyhX;
             bool bitIsOne = (byte >> bitPos) & 1;
             
             if (bitIsOne)
@@ -192,6 +198,11 @@ static void render_weird_gradient(VideoBuffer* buffer,
     }
 }
 
+static float lerp(int x, int y, float t)
+{
+    float result = x*(1 - t) + y*t;
+    return result;
+}
 
 static void render_gradient(VideoBuffer* buffer, 
                             unsigned int color1, unsigned int color2)
@@ -213,9 +224,9 @@ static void render_gradient(VideoBuffer* buffer,
             
             float gradientValue = (float)x / (float)buffer->width;
             
-            unsigned char r = (unsigned char)((r2 - r1) * gradientValue + r1);
-            unsigned char g = (unsigned char)((g2 - g1) * gradientValue + g1);
-            unsigned char b = (unsigned char)((b2 - b1) * gradientValue + b1);
+            unsigned char r = lerp(r1, r2, gradientValue);
+            unsigned char g = lerp(g1, g2, gradientValue);
+            unsigned char b = lerp(b1, b2, gradientValue);
             
             unsigned int color = (r << 16) | (g << 8) | b;
             pixels[pixelIndex] = color;
@@ -223,8 +234,13 @@ static void render_gradient(VideoBuffer* buffer,
     }
 }
 
+#include "kernel_interrupts.c"
+
 void kernel_main(VideoBuffer frontbuffer)
 {
+    init_interrupts();
+    globalFrontbuffer = frontbuffer;
+    
     VideoBuffer backbuffer = {0};
     backbuffer.width = frontbuffer.width;
     backbuffer.height = frontbuffer.height;
@@ -240,13 +256,10 @@ void kernel_main(VideoBuffer frontbuffer)
     
     while (true)
     {
-        //render_weird_gradient(&backbuffer, xoffset, yoffset);
         render_gradient(&backbuffer, 0xFF00FFFF, 0xFFFF00FF);
         render_rect(&backbuffer, 96, 0, 400, 400, 0xFFFFFFFF);
         render_image(&backbuffer, &image, 128, 64, 8);
-        render_text(&backbuffer, "ME WHEN WOOPER", 128, 20, 3, 0xFF77BBFF);
-        
-        xoffset++;
+        render_text(&backbuffer, "me when WOOPER:", 128, 20, 3, 0xFF77BBFF);
         
         unsigned int* frontbufferPixels = (unsigned int*)frontbuffer.memory;
         unsigned int* backbufferPixels = (unsigned int*)backbuffer.memory;
