@@ -1,18 +1,6 @@
-#include "kernel_image.h"
-#include "kernel_font.h"
-
 typedef _Bool bool;
 #define true 1
 #define false 0
-
-typedef struct {
-    int width;
-    int height;
-    void* memory;
-} VideoBuffer;
-
-// TODO: try and make this not global
-static VideoBuffer globalFrontbuffer;
 
 // NOTE: needed for clang
 void* memset(void* address, int value, unsigned int size)
@@ -41,6 +29,10 @@ static void outb(unsigned short port, unsigned char value)
 
 static void ata_wait_bsy_rdy(void)
 {
+    for (int i = 0; i < 4; i++)
+    {
+        inb(0x3F6);
+    }
     while (inb(0x1F7) & 0x80); // wait for BSY
     while (!(inb(0x1F7) & 0x40)); // wait for RDY
 }
@@ -72,200 +64,107 @@ static void read_sectors(unsigned int address, void* buffer, unsigned int count)
     }
 }
 
-static void render_glyph(VideoBuffer* framebuffer, char c,
-                         int x, int y, int scale, unsigned int color)
+#include "kernel_gfx.c"
+#include "kernel_interrupts.c"
+#include "kernel_image.h"
+
+typedef struct {
+    int x;
+    int y;
+    const char* title;
+    VideoBuffer buffer;
+} Window;
+
+void draw_window(Window* window)
 {
-#if 0
-    if (c == ',')
-    {
-        y += 4*scale;
-    }
+    // draw window
+    // draw the window frame
+    int windowBorderPx = 4;
+    int windowFrameX = window->x - windowBorderPx;
+    int windowFrameY = window->y - windowBorderPx;
+    int windowFrameWidth = window->buffer.width + (windowBorderPx*2);
+    int windowFrameHeight = window->buffer.height + (windowBorderPx*2);
+    draw_rect(&globalScreen,
+              windowFrameX, windowFrameY,
+              windowFrameWidth, windowFrameHeight,
+              0x00AAAAAA);
     
-    if (c == 'Q')
-    {
-        y++;
-    }
+    // draw the menu bar
+    int windowMenuBarWidth = windowFrameWidth;
+    int windowMenuBarHeight = 24;
+    int windowMenuBarX = windowFrameX;
+    int windowMenuBarY = windowFrameY - windowMenuBarHeight;
+    
+    // 0x0086CED2
+#if 0
+    draw_rect(&globalScreen,
+              windowMenuBarX, windowMenuBarY,
+              windowMenuBarWidth, windowMenuBarHeight,
+              0x0086CED2);
 #endif
     
-    int glyphWidth = GLYPH_WIDTH;
-    int glyphHeight = GLYPH_HEIGHT;
-    int scaledGlyphWidth = glyphWidth*scale;
-    int scaledGlyphHeight = glyphHeight*scale;
+#if 1
+    draw_gradient(&globalScreen,
+                  windowMenuBarX, windowMenuBarY,
+                  windowMenuBarWidth, windowMenuBarHeight,
+                  0x00FF00FF, 0x00FFFF00);
+#endif
     
-    unsigned int* pixels = (unsigned int*)framebuffer->memory;
-    for (int row = 0; row < scaledGlyphHeight; row++)
+    draw_text(&globalScreen,
+              window->title,
+              windowMenuBarX + windowBorderPx + 2,
+              windowMenuBarY + 4,
+              2,
+              0x00FFFFFF);
+    
+#if 0
+    draw_rect(&globalScreen,
+              (windowMenuBarX + windowMenuBarWidth) - windowBorderPx - 16,
+              windowMenuBarY + 4,
+              16, 16,
+              0x00AAAAAA);
+#endif
+    
+    unsigned int* windowPixels = (unsigned int*)window->buffer.memory;
+    unsigned int* screenPixels = (unsigned int*)globalScreen.memory;
+    
+    // TODO: make a blit function later?
+    for (int y = 0; y < window->buffer.height; y++)
     {
-        int glyphY = row / scale;
-        unsigned char byte = GLYPH_DATA[c][glyphY];
-        
-        for (int bit = 0; bit < scaledGlyphWidth; bit++)
+        for (int x = 0; x < window->buffer.width; x++)
         {
-            int glpyhX = bit / scale;
-            //int bitPos = (glyphWidth - (glpyhX));
-            int bitPos = glpyhX;
-            bool bitIsOne = (byte >> bitPos) & 1;
+            int screenIndex = (window->x + x) + ((window->y + y)*globalScreen.width);
+            int windowIndex = x + (y*window->buffer.width);
             
-            if (bitIsOne)
-            {
-                int pixelIndex = (bit + x) + ((row + y)*framebuffer->width);
-                pixels[pixelIndex] = color;
-            }
+            screenPixels[screenIndex] = windowPixels[windowIndex];
         }
     }
 }
 
-static void render_text(VideoBuffer* framebuffer, const char* text, 
-                        int x, int y, int scale, unsigned int color)
+void kernel_main(VideoBuffer screen)
 {
-    int xoffset = 0;
+    globalScreen = screen;
     
-    while (*text)
-    {
-        
-        render_glyph(framebuffer, *text++, x, y, scale, color);
-        x += 8*scale;
-    }
-}
-
-static void render_rect(VideoBuffer* buffer, int x, int y, 
-                        int width, int height, unsigned int color)
-{
-    unsigned int* pixels = (unsigned int*)buffer->memory;
-    
-    for (int rectY = 0; rectY < height; rectY++)
-    {
-        for (int rectX = 0; rectX < width; rectX++)
-        {
-            int pixelIndex = (x + rectX) + ((y + rectY)*buffer->width);
-            pixels[pixelIndex] = color;
-        }
-    }
-}
-
-static void render_image(VideoBuffer* buffer, VideoBuffer* image, 
-                         int x, int y, int scale)
-{
-    int scaledImageWidth = image->width*scale;
-    int scaledImageHeight = image->height*scale;
-    unsigned int* videoBufferPixels = (unsigned int*)buffer->memory;
-    unsigned int* imagePixels = (unsigned int*)image->memory;
-    
-    for (int scaledY = 0; scaledY < scaledImageHeight; scaledY++)
-    {
-        for (int scaledX = 0; scaledX < scaledImageWidth; scaledX++)
-        {
-            int videoIndex = (x + scaledX) + ((y + scaledY)*buffer->width);
-            
-            int imageX = (scaledX*image->width) / scaledImageWidth;
-            int imageY = (scaledY*image->height) / scaledImageHeight;
-            int imageIndex = imageX + (imageY*image->width);
-            
-            unsigned int pixel = imagePixels[imageIndex];
-            
-            unsigned char r = pixel;
-            unsigned char g = pixel >> 8;
-            unsigned char b = pixel >> 16;
-            unsigned char a = pixel >> 24;
-            
-            if (a == 0)
-            {
-                continue;
-            }
-            
-            unsigned int color = (a << 24) | (r << 16) | (g << 8) | b;
-            videoBufferPixels[videoIndex] = color;
-        }
-    }
-}
-
-static void render_weird_gradient(VideoBuffer* buffer, 
-                                  int blueOffset, int greenOffset)
-{
-    unsigned int* pixels = (unsigned int*)buffer->memory;
-    
-    for (int y = 0; y < buffer->height; y++)
-    {
-        for (int x = 0; x < buffer->width; x++)
-        {
-            int pixelIndex = x + (y*buffer->width);
-            
-            unsigned char b = (unsigned char)x + blueOffset;
-            unsigned char g = (unsigned char)y + greenOffset;
-            
-            unsigned int color = (g << 8) | b;
-            pixels[pixelIndex] = color;
-        }
-    }
-}
-
-static float lerp(int x, int y, float t)
-{
-    float result = x*(1 - t) + y*t;
-    return result;
-}
-
-static void render_gradient(VideoBuffer* buffer, 
-                            unsigned int color1, unsigned int color2)
-{
-    unsigned int* pixels = (unsigned int*)buffer->memory;
-    
-    for (int y = 0; y < buffer->height; y++)
-    {
-        for (int x = 0; x < buffer->width; x++)
-        {
-            int pixelIndex = x + (y*buffer->width);
-            
-            unsigned char r1 = (color1 >> 16);
-            unsigned char r2 = (color2 >> 16);
-            unsigned char g1 = (color1 >> 8);
-            unsigned char g2 = (color2 >> 8);
-            unsigned char b1 = color1;
-            unsigned char b2 = color2;
-            
-            float gradientValue = (float)x / (float)buffer->width;
-            
-            unsigned char r = lerp(r1, r2, gradientValue);
-            unsigned char g = lerp(g1, g2, gradientValue);
-            unsigned char b = lerp(b1, b2, gradientValue);
-            
-            unsigned int color = (r << 16) | (g << 8) | b;
-            pixels[pixelIndex] = color;
-        }
-    }
-}
-
-#include "kernel_interrupts.c"
-
-void kernel_main(VideoBuffer frontbuffer)
-{
     init_interrupts();
-    globalFrontbuffer = frontbuffer;
     
-    VideoBuffer backbuffer = {0};
-    backbuffer.width = frontbuffer.width;
-    backbuffer.height = frontbuffer.height;
-    backbuffer.memory = (void*)0x200000;
+    Window window = {0};
+    window.title = "Test Window";
+    window.buffer.width = 400;
+    window.buffer.height = 300;
+    window.buffer.memory = (void*)0x100000;
+    window.x = 100;
+    window.y = 100;
     
     VideoBuffer image = {0};
     image.width = IMAGE_WIDTH;
     image.height = IMAGE_HEIGHT;
     image.memory = (void*)IMAGE_DATA;
     
-    int xoffset = 0;
-    int yoffset = 0;
+    clear_buffer(&window.buffer, 0x00FFFFFF);
+    draw_window(&window);
     
     while (true)
     {
-        render_gradient(&backbuffer, 0xFF00FFFF, 0xFFFF00FF);
-        render_rect(&backbuffer, 96, 0, 400, 400, 0xFFFFFFFF);
-        render_image(&backbuffer, &image, 128, 64, 8);
-        render_text(&backbuffer, "me when WOOPER:", 128, 20, 3, 0xFF77BBFF);
-        
-        unsigned int* frontbufferPixels = (unsigned int*)frontbuffer.memory;
-        unsigned int* backbufferPixels = (unsigned int*)backbuffer.memory;
-        for (int i = 0; i < frontbuffer.width*frontbuffer.height; i++)
-        {
-            frontbufferPixels[i] = backbufferPixels[i];
-        }
+        asm volatile("hlt");
     }
 }

@@ -27,17 +27,17 @@ typedef struct {
 
 typedef void (*IrqHandler)(InterruptFrame* frame);
 
-static IdtEntry idt[256];
-static IrqHandler irqHandlers[16];
+static IdtEntry globalIdt[256];
+static IrqHandler globalIrqHandlers[16];
 
 static void set_interrupt_gate(int vector, void* offset, 
                                unsigned char flags)
 {
-    idt[vector].offsetLow = (unsigned int)offset;
-    idt[vector].offsetHigh = ((unsigned int)offset >> 16);
-    idt[vector].segment = 0x08;
-    idt[vector].zero = 0;
-    idt[vector].flags = flags;
+    globalIdt[vector].offsetLow = (unsigned int)offset;
+    globalIdt[vector].offsetHigh = ((unsigned int)offset >> 16);
+    globalIdt[vector].segment = 0x08;
+    globalIdt[vector].zero = 0;
+    globalIdt[vector].flags = flags;
 }
 
 static void init_interrupts(void)
@@ -110,7 +110,7 @@ static void init_interrupts(void)
     
     IdtDesc desc = {0};
     desc.size = (sizeof(IdtEntry) * 256) - 1;
-    desc.offset = &idt;
+    desc.offset = &globalIdt;
     lidt(&desc);
 }
 
@@ -151,14 +151,10 @@ static const char* exeptionMessages[] = {
 
 void exception_handler(InterruptFrame* frame)
 {
-    unsigned int* pixels = (unsigned int*)globalFrontbuffer.memory;
-    for (int i = 0; i < globalFrontbuffer.width*globalFrontbuffer.height; i++)
-    {
-        pixels[i] = 0xFFFF0000;
-    }
+    clear_buffer(&globalScreen, 0xFFFF0000);
     
     const char* message = exeptionMessages[frame->vector];
-    render_text(&globalFrontbuffer, message, 0, 0, 4, 0xFFFFFFFF);
+    draw_text(&globalScreen, message, 0, 0, 4, 0xFFFFFFFF);
     
     asm volatile("cli; hlt");
     while (true);
@@ -168,9 +164,9 @@ void irq_handler(InterruptFrame* frame)
 {
     int index = frame->vector - 32;
     
-    if (index < 16 && irqHandlers[index])
+    if (index < 16 && globalIrqHandlers[index])
     {
-        irqHandlers[index](frame);
+        globalIrqHandlers[index](frame);
     }
     
     if (index >= 8)
@@ -178,4 +174,12 @@ void irq_handler(InterruptFrame* frame)
         outb(0xA0, 0x20);
     }
     outb(0x20, 0x20);
+}
+
+void install_irq(int irq, IrqHandler handler)
+{
+    if (irq < 16)
+    {
+        globalIrqHandlers[irq] = handler;
+    }
 }
