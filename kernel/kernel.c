@@ -77,23 +77,15 @@ typedef struct {
 
 void draw_window(Window* window)
 {
-    // draw window
-    // draw the window frame
     int windowBorderPx = 4;
-    int windowFrameX = window->x - windowBorderPx;
-    int windowFrameY = window->y - windowBorderPx;
-    int windowFrameWidth = window->buffer.width + (windowBorderPx*2);
-    int windowFrameHeight = window->buffer.height + (windowBorderPx*2);
-    draw_rect(&globalScreen,
-              windowFrameX, windowFrameY,
-              windowFrameWidth, windowFrameHeight,
-              0x00AAAAAA);
+    
+    int windowTotalWidth = window->buffer.width + (windowBorderPx*2);
     
     // draw the menu bar
-    int windowMenuBarWidth = windowFrameWidth;
+    int windowMenuBarWidth = windowTotalWidth;
     int windowMenuBarHeight = 24;
-    int windowMenuBarX = windowFrameX;
-    int windowMenuBarY = windowFrameY - windowMenuBarHeight;
+    int windowMenuBarX = window->x;
+    int windowMenuBarY = window->y;
     
     // 0x0086CED2
 #if 0
@@ -117,6 +109,19 @@ void draw_window(Window* window)
               2,
               0x00FFFFFF);
     
+    // draw the window frame
+    int windowFrameX = window->x;
+    int windowFrameY = window->y + windowMenuBarHeight;
+    int windowFrameWidth = windowTotalWidth;
+    int windowFrameHeight = window->buffer.height + (windowBorderPx*2);
+    
+#if 1
+    draw_rect(&globalScreen,
+              windowFrameX, windowFrameY,
+              windowFrameWidth, windowFrameHeight,
+              0x00AAAAAA);
+#endif
+    
 #if 0
     draw_rect(&globalScreen,
               (windowMenuBarX + windowMenuBarWidth) - windowBorderPx - 16,
@@ -124,6 +129,9 @@ void draw_window(Window* window)
               16, 16,
               0x00AAAAAA);
 #endif
+    
+    int windowBufferX = windowFrameX + windowBorderPx;
+    int windowBufferY = windowFrameY + windowBorderPx;
     
     unsigned int* windowPixels = (unsigned int*)window->buffer.memory;
     unsigned int* screenPixels = (unsigned int*)globalScreen.memory;
@@ -133,7 +141,8 @@ void draw_window(Window* window)
     {
         for (int x = 0; x < window->buffer.width; x++)
         {
-            int screenIndex = (window->x + x) + ((window->y + y)*globalScreen.width);
+            int screenIndex = ((windowBufferX + x) + 
+                               ((windowBufferY + y)*globalScreen.width));
             int windowIndex = x + (y*window->buffer.width);
             
             screenPixels[screenIndex] = windowPixels[windowIndex];
@@ -154,11 +163,6 @@ void kernel_main(VideoBuffer screen)
     window.buffer.memory = (void*)0x100000;
     window.x = 100;
     window.y = 100;
-    
-    VideoBuffer image = {0};
-    image.width = IMAGE_WIDTH;
-    image.height = IMAGE_HEIGHT;
-    image.memory = (void*)IMAGE_DATA;
     
     clear_buffer(&window.buffer, 0x00FFFFFF);
     draw_window(&window);
