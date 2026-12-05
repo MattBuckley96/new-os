@@ -15,7 +15,31 @@ static float lerp(int x, int y, float t)
     return result;
 }
 
-static void draw_glyph(VideoBuffer* framebuffer, char c,
+static inline void draw_pixel(VideoBuffer* buffer, int x, int y, unsigned int color)
+{
+    if (x < 0 || x >= buffer->width || y < 0 || y >= buffer->height)
+    {
+        return;
+    }
+    
+    unsigned int* pixels = (unsigned int*)buffer->memory;
+    int index = x + (y*buffer->width);
+    pixels[index] = color;
+}
+
+static inline unsigned int get_pixel(VideoBuffer* buffer, int x, int y)
+{
+    if (x < 0 || x >= buffer->width || y < 0 || y >= buffer->height)
+    {
+        return 0; // TODO: maybe make this a very obviously wrong color?
+    }
+    
+    unsigned int* pixels = (unsigned int*)buffer->memory;
+    int index = x + (y*buffer->width);
+    return pixels[index];
+}
+
+static void draw_glyph(VideoBuffer* buffer, char c,
                        int x, int y, int scale, unsigned int color)
 {
     int glyphWidth = GLYPH_WIDTH;
@@ -23,7 +47,6 @@ static void draw_glyph(VideoBuffer* framebuffer, char c,
     int scaledGlyphWidth = glyphWidth*scale;
     int scaledGlyphHeight = glyphHeight*scale;
     
-    unsigned int* pixels = (unsigned int*)framebuffer->memory;
     for (int row = 0; row < scaledGlyphHeight; row++)
     {
         int glyphY = row / scale;
@@ -32,20 +55,18 @@ static void draw_glyph(VideoBuffer* framebuffer, char c,
         for (int bit = 0; bit < scaledGlyphWidth; bit++)
         {
             int glpyhX = bit / scale;
-            //int bitPos = (glyphWidth - (glpyhX));
             int bitPos = glpyhX;
             bool bitIsOne = (byte >> bitPos) & 1;
             
             if (bitIsOne)
             {
-                int pixelIndex = (bit + x) + ((row + y)*framebuffer->width);
-                pixels[pixelIndex] = color;
+                draw_pixel(buffer, (bit + x), (row + y), color);
             }
         }
     }
 }
 
-static void draw_text(VideoBuffer* framebuffer, const char* text, 
+static void draw_text(VideoBuffer* buffer, const char* text, 
                       int x, int y, int scale, unsigned int color)
 {
     int xoffset = 0;
@@ -60,7 +81,7 @@ static void draw_text(VideoBuffer* framebuffer, const char* text,
             continue;
         }
         
-        draw_glyph(framebuffer, *text++, x, y, scale, color);
+        draw_glyph(buffer, *text++, x, y, scale, color);
         x += 8*scale;
     }
 }
@@ -68,14 +89,11 @@ static void draw_text(VideoBuffer* framebuffer, const char* text,
 static void draw_rect(VideoBuffer* buffer, int x, int y, 
                       int width, int height, unsigned int color)
 {
-    unsigned int* pixels = (unsigned int*)buffer->memory;
-    
     for (int rectY = 0; rectY < height; rectY++)
     {
         for (int rectX = 0; rectX < width; rectX++)
         {
-            int pixelIndex = (x + rectX) + ((y + rectY)*buffer->width);
-            pixels[pixelIndex] = color;
+            draw_pixel(buffer, (x + rectX), (y + rectY), color);
         }
     }
 }
@@ -85,20 +103,15 @@ static void draw_image(VideoBuffer* buffer, VideoBuffer* image,
 {
     int scaledImageWidth = image->width*scale;
     int scaledImageHeight = image->height*scale;
-    unsigned int* videoBufferPixels = (unsigned int*)buffer->memory;
-    unsigned int* imagePixels = (unsigned int*)image->memory;
     
     for (int scaledY = 0; scaledY < scaledImageHeight; scaledY++)
     {
         for (int scaledX = 0; scaledX < scaledImageWidth; scaledX++)
         {
-            int videoIndex = (x + scaledX) + ((y + scaledY)*buffer->width);
-            
             int imageX = (scaledX*image->width) / scaledImageWidth;
             int imageY = (scaledY*image->height) / scaledImageHeight;
-            int imageIndex = imageX + (imageY*image->width);
             
-            unsigned int pixel = imagePixels[imageIndex];
+            unsigned int pixel = get_pixel(image, imageX, imageY);
             
             unsigned char r = pixel;
             unsigned char g = pixel >> 8;
@@ -111,7 +124,7 @@ static void draw_image(VideoBuffer* buffer, VideoBuffer* image,
             }
             
             unsigned int color = (a << 24) | (r << 16) | (g << 8) | b;
-            videoBufferPixels[videoIndex] = color;
+            draw_pixel(buffer, (x + scaledX), (y + scaledY), color);
         }
     }
 }
@@ -119,19 +132,15 @@ static void draw_image(VideoBuffer* buffer, VideoBuffer* image,
 static void draw_weird_gradient(VideoBuffer* buffer, 
                                 int blueOffset, int greenOffset)
 {
-    unsigned int* pixels = (unsigned int*)buffer->memory;
-    
     for (int y = 0; y < buffer->height; y++)
     {
         for (int x = 0; x < buffer->width; x++)
         {
-            int pixelIndex = x + (y*buffer->width);
-            
             unsigned char b = (unsigned char)x + blueOffset;
             unsigned char g = (unsigned char)y + greenOffset;
             
             unsigned int color = (g << 8) | b;
-            pixels[pixelIndex] = color;
+            draw_pixel(buffer, x, y, color);
         }
     }
 }
@@ -140,14 +149,10 @@ static void draw_gradient(VideoBuffer* buffer,
                           int x, int y, int width, int height,
                           unsigned int color1, unsigned int color2)
 {
-    unsigned int* pixels = (unsigned int*)buffer->memory;
-    
     for (int gradientY = 0; gradientY < height; gradientY++)
     {
         for (int gradientX = 0; gradientX < width; gradientX++)
         {
-            int pixelIndex = (x + gradientX) + ((y + gradientY)*buffer->width);
-            
             unsigned char r1 = (color1 >> 16);
             unsigned char r2 = (color2 >> 16);
             unsigned char g1 = (color1 >> 8);
@@ -162,7 +167,7 @@ static void draw_gradient(VideoBuffer* buffer,
             unsigned char b = lerp(b1, b2, gradientValue);
             
             unsigned int color = (r << 16) | (g << 8) | b;
-            pixels[pixelIndex] = color;
+            draw_pixel(buffer, (x + gradientX), (y + gradientY), color);
         }
     }
 }

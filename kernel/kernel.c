@@ -67,6 +67,7 @@ static void read_sectors(unsigned int address, void* buffer, unsigned int count)
 #include "kernel_gfx.c"
 #include "kernel_interrupts.c"
 #include "kernel_image.h"
+#include "kernel_cursor.h"
 
 typedef struct {
     int x;
@@ -75,7 +76,27 @@ typedef struct {
     VideoBuffer buffer;
 } Window;
 
-void draw_window(Window* window)
+typedef struct {
+    int x;
+    int y;
+    int width;
+    int height;
+} Rect;
+
+static Rect get_window_menu_rect(Window* window)
+{
+    int windowBorderPx = 4;
+    
+    // draw the menu bar
+    Rect rect = {0};
+    rect.x = window->x;
+    rect.y = window->y;
+    rect.width = window->buffer.width + (windowBorderPx*2);
+    rect.height = 24;
+    return rect;
+}
+
+static void draw_window(VideoBuffer* buffer, Window* window)
 {
     int windowBorderPx = 4;
     
@@ -89,20 +110,20 @@ void draw_window(Window* window)
     
     // 0x0086CED2
 #if 0
-    draw_rect(&globalScreen,
+    draw_rect(buffer,
               windowMenuBarX, windowMenuBarY,
               windowMenuBarWidth, windowMenuBarHeight,
               0x0086CED2);
 #endif
     
 #if 1
-    draw_gradient(&globalScreen,
+    draw_gradient(buffer,
                   windowMenuBarX, windowMenuBarY,
                   windowMenuBarWidth, windowMenuBarHeight,
                   0x00FF00FF, 0x00FFFF00);
 #endif
     
-    draw_text(&globalScreen,
+    draw_text(buffer,
               window->title,
               windowMenuBarX + windowBorderPx + 2,
               windowMenuBarY + 4,
@@ -116,14 +137,14 @@ void draw_window(Window* window)
     int windowFrameHeight = window->buffer.height + (windowBorderPx*2);
     
 #if 1
-    draw_rect(&globalScreen,
+    draw_rect(buffer,
               windowFrameX, windowFrameY,
               windowFrameWidth, windowFrameHeight,
               0x00AAAAAA);
 #endif
     
 #if 0
-    draw_rect(&globalScreen,
+    draw_rect(buffer,
               (windowMenuBarX + windowMenuBarWidth) - windowBorderPx - 16,
               windowMenuBarY + 4,
               16, 16,
@@ -133,21 +154,96 @@ void draw_window(Window* window)
     int windowBufferX = windowFrameX + windowBorderPx;
     int windowBufferY = windowFrameY + windowBorderPx;
     
-    unsigned int* windowPixels = (unsigned int*)window->buffer.memory;
-    unsigned int* screenPixels = (unsigned int*)globalScreen.memory;
-    
     // TODO: make a blit function later?
     for (int y = 0; y < window->buffer.height; y++)
     {
         for (int x = 0; x < window->buffer.width; x++)
         {
-            int screenIndex = ((windowBufferX + x) + 
-                               ((windowBufferY + y)*globalScreen.width));
-            int windowIndex = x + (y*window->buffer.width);
-            
-            screenPixels[screenIndex] = windowPixels[windowIndex];
+            unsigned int color = get_pixel(&window->buffer, x, y);
+            draw_pixel(buffer, (x + windowBufferX), (y + windowBufferY), color);
         }
     }
+}
+
+static int globalMouseState;
+static int globalMouseX;
+static int globalMouseY;
+
+static void mouse_interrupt_handler(InterruptFrame* frame)
+{
+    static unsigned char packetXMove;
+    static unsigned char packetYMove;
+    
+    unsigned char status = inb(0x64);
+    if (!(status & 0x20))
+    {
+        return;
+    }
+    
+    static int cycle = 0;
+    
+    switch (cycle)
+    {
+        case 0:
+        {
+            globalMouseState = inb(0x60);
+            cycle++;
+            break;
+        }
+        
+        case 1:
+        {
+            packetXMove = inb(0x60);
+            cycle++;
+            break;
+        }
+        
+        case 2:
+        {
+            packetYMove = inb(0x60);
+            cycle = 0;
+            
+            int dx = packetXMove - ((globalMouseState << 4) & 0x100);
+            int dy = packetYMove - ((globalMouseState << 3) & 0x100);
+            
+            globalMouseX += dx;
+            globalMouseY -= dy;
+            
+            // TODO: move this bounds check somewhere else?
+            if (globalMouseX < 0) globalMouseX = 0;
+            if (globalMouseX >= globalScreen.width) globalMouseX = globalScreen.width;
+            if (globalMouseY < 0) globalMouseY = 0;
+            if (globalMouseY >= globalScreen.height) globalMouseY = globalScreen.height;
+            
+            break;
+        }
+    }
+}
+
+static void init_mouse(void)
+{
+    // enable port
+    outb(0x64, 0xA8);
+    
+    // set interrupt in status
+    outb(0x64, 0x20);
+    unsigned char status = inb(0x60) | 0b10;
+    outb(0x64, 0x60);
+    outb(0x60, status);
+    
+    // enable data reporting
+    outb(0x64, 0xD4);
+    outb(0x60, 0xF4);
+    while (inb(0x60) != 0xFA); // TODO: dont hang here
+    
+    install_irq(12, mouse_interrupt_handler);
+    globalMouseX = 0;
+    globalMouseY = 0;
+}
+
+void keyboard_interrupt_handler(InterruptFrame* frame)
+{
+    inb(0x60);
 }
 
 void kernel_main(VideoBuffer screen)
@@ -155,20 +251,73 @@ void kernel_main(VideoBuffer screen)
     globalScreen = screen;
     
     init_interrupts();
+    init_mouse();
+    
+    // HACK: fake the keyboard irq so that mouse doesnt complain
+    install_irq(1, keyboard_interrupt_handler);
+    
+    VideoBuffer desktop = screen;
+    desktop.memory = (void*)0x100000;
+    
+    VideoBuffer cursor = {0};
+    cursor.width = CURSOR_WIDTH;
+    cursor.height = CURSOR_HEIGHT;
+    cursor.memory = (void*)CURSOR_DATA;
     
     Window window = {0};
     window.title = "Test Window";
     window.buffer.width = 400;
     window.buffer.height = 300;
-    window.buffer.memory = (void*)0x100000;
+    window.buffer.memory = (void*)desktop.memory + (desktop.width*desktop.height*4);
     window.x = 100;
     window.y = 100;
     
     clear_buffer(&window.buffer, 0x00FFFFFF);
-    draw_window(&window);
+    
+    int lastMouseX = globalMouseX;
+    int lastMouseY = globalMouseY;
+    bool windowDragging = false; // TODO: please eventually get rid of this
     
     while (true)
     {
-        asm volatile("hlt");
+        if (globalMouseState & 1)
+        {
+            Rect menubar = get_window_menu_rect(&window);
+            if (globalMouseX >= menubar.x && globalMouseX < (menubar.x + menubar.width) &&
+                globalMouseY >= menubar.y && globalMouseY < (menubar.y + menubar.height))
+            {
+                windowDragging = true;
+            }
+        }
+        
+        if (windowDragging)
+        {
+            int dx = (globalMouseX - lastMouseX);
+            int dy = (globalMouseY - lastMouseY);
+            window.x += dx;
+            window.y += dy;
+        }
+        
+        if (!(globalMouseState & 1))
+        {
+            windowDragging = false;
+        }
+        
+        lastMouseX = globalMouseX;
+        lastMouseY = globalMouseY;
+        
+        clear_buffer(&desktop, 0x00000000);
+        draw_window(&desktop, &window);
+        
+        draw_image(&desktop, &cursor, globalMouseX, globalMouseY, 1);
+        
+        unsigned int* screenPixels = (unsigned int*)screen.memory;
+        unsigned int* desktopPixels = (unsigned int*)desktop.memory;
+        for (int i = 0; i < desktop.width*desktop.height; i++)
+        {
+            screenPixels[i] = desktopPixels[i];
+        }
     }
+    
+    asm volatile("hlt");
 }
