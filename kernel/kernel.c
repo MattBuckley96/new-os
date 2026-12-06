@@ -15,6 +15,20 @@ void* memset(void* address, int value, unsigned int size)
     return address;
 }
 
+#define ALIGN_UP(n, align) ((n) + ((align) - 1) & ~((align) - 1))
+
+static void* kernel_alloc(unsigned int size)
+{
+    static void* start = (void*)0x100000;
+    static void* pos = (void*)0x100000;
+    void* result = pos;
+    
+    unsigned int alignedSize = ALIGN_UP(size, 4); // TODO: see if this needs to be 8
+    pos += alignedSize;
+    
+    return result;
+}
+
 static unsigned char inb(unsigned short port)
 {
     unsigned char result;
@@ -67,103 +81,7 @@ static void read_sectors(unsigned int address, void* buffer, unsigned int count)
 #include "kernel_gfx.c"
 #include "kernel_interrupts.c"
 #include "kernel_image.h"
-#include "kernel_cursor.h"
-
-typedef struct {
-    int x;
-    int y;
-    const char* title;
-    VideoBuffer buffer;
-} Window;
-
-typedef struct {
-    int x;
-    int y;
-    int width;
-    int height;
-} Rect;
-
-static Rect get_window_menu_rect(Window* window)
-{
-    int windowBorderPx = 4;
-    
-    // draw the menu bar
-    Rect rect = {0};
-    rect.x = window->x;
-    rect.y = window->y;
-    rect.width = window->buffer.width + (windowBorderPx*2);
-    rect.height = 24;
-    return rect;
-}
-
-static void draw_window(VideoBuffer* buffer, Window* window)
-{
-    int windowBorderPx = 4;
-    
-    int windowTotalWidth = window->buffer.width + (windowBorderPx*2);
-    
-    // draw the menu bar
-    int windowMenuBarWidth = windowTotalWidth;
-    int windowMenuBarHeight = 24;
-    int windowMenuBarX = window->x;
-    int windowMenuBarY = window->y;
-    
-    // 0x0086CED2
-#if 0
-    draw_rect(buffer,
-              windowMenuBarX, windowMenuBarY,
-              windowMenuBarWidth, windowMenuBarHeight,
-              0x0086CED2);
-#endif
-    
-#if 1
-    draw_gradient(buffer,
-                  windowMenuBarX, windowMenuBarY,
-                  windowMenuBarWidth, windowMenuBarHeight,
-                  0x00FF00FF, 0x00FFFF00);
-#endif
-    
-    draw_text(buffer,
-              window->title,
-              windowMenuBarX + windowBorderPx + 2,
-              windowMenuBarY + 4,
-              2,
-              0x00FFFFFF);
-    
-    // draw the window frame
-    int windowFrameX = window->x;
-    int windowFrameY = window->y + windowMenuBarHeight;
-    int windowFrameWidth = windowTotalWidth;
-    int windowFrameHeight = window->buffer.height + (windowBorderPx*2);
-    
-#if 1
-    draw_rect(buffer,
-              windowFrameX, windowFrameY,
-              windowFrameWidth, windowFrameHeight,
-              0x00AAAAAA);
-#endif
-    
-#if 0
-    draw_rect(buffer,
-              (windowMenuBarX + windowMenuBarWidth) - windowBorderPx - 16,
-              windowMenuBarY + 4,
-              16, 16,
-              0x00AAAAAA);
-#endif
-    
-    int windowBufferX = windowFrameX + windowBorderPx;
-    int windowBufferY = windowFrameY + windowBorderPx;
-    
-    // TODO: make a blit function later?
-    for (int y = 0; y < window->buffer.height; y++)
-    {
-        for (int x = 0; x < window->buffer.width; x++)
-        {
-            unsigned int color = get_pixel(&window->buffer, x, y);
-            draw_pixel(buffer, (x + windowBufferX), (y + windowBufferY), color);
-        }
-    }
-}
+#include "kernel_gui.c"
 
 static int globalMouseState;
 static int globalMouseX = 0;
@@ -246,6 +164,11 @@ void keyboard_interrupt_handler(InterruptFrame* frame)
     inb(0x60);
 }
 
+typedef enum {
+    CURSOR_STATE_NONE,
+    CURSOR_STATE_DRAGGING,
+} CursorState;
+
 void kernel_main(VideoBuffer screen)
 {
     globalScreen = screen;
@@ -256,65 +179,105 @@ void kernel_main(VideoBuffer screen)
     // HACK: fake the keyboard irq so that mouse doesnt complain
     install_irq(1, keyboard_interrupt_handler);
     
-    VideoBuffer desktop = screen;
-    desktop.memory = (void*)0x100000;
+    globalDesktop = screen;
+    globalDesktop.memory = kernel_alloc(screen.width*screen.height*4);
+    globalActiveWindowId = -1;
     
-    VideoBuffer cursor = {0};
-    cursor.width = CURSOR_WIDTH;
-    cursor.height = CURSOR_HEIGHT;
-    cursor.memory = (void*)CURSOR_DATA;
+    VideoBuffer cursorIcon = {0};
+    cursorIcon.width = CURSOR_ICON_WIDTH;
+    cursorIcon.height = CURSOR_ICON_HEIGHT;
+    cursorIcon.memory = (void*)CURSOR_ICON_DATA;
     
-    Window window = {0};
-    window.title = "Test Window";
-    window.buffer.width = 400;
-    window.buffer.height = 300;
-    window.buffer.memory = (void*)desktop.memory + (desktop.width*desktop.height*4);
-    window.x = 100;
-    window.y = 100;
+    for (int i = 0; i < 3; i++)
+    {
+        gui_create_window(400, 300, "Window");
+    }
     
-    clear_buffer(&window.buffer, 0x00FFFFFF);
-    draw_text(&window.buffer, "This is a test.", 0, 0, 2, 0x00000000);
+    int lastCursorX = globalMouseX;
+    int lastCursorY = globalMouseY;
     
-    int lastMouseX = globalMouseX;
-    int lastMouseY = globalMouseY;
-    bool windowDragging = false; // TODO: please eventually get rid of this
+    CursorState cursorState = CURSOR_STATE_NONE;
     
     while (true)
     {
-        if (globalMouseState & 1)
+        // update cursor
+        switch (cursorState)
         {
-            Rect menubar = get_window_menu_rect(&window);
-            if (globalMouseX >= menubar.x && globalMouseX < (menubar.x + menubar.width) &&
-                globalMouseY >= menubar.y && globalMouseY < (menubar.y + menubar.height))
+            case CURSOR_STATE_NONE:
             {
-                windowDragging = true;
+                if (globalMouseState & 0x1)
+                {
+                    for (int id = 0; id < globalWindowCount; id++)
+                    {
+                        Rect rect = gui_get_window_rect(id);
+                        if (gui_is_point_in_rect(globalMouseX, globalMouseY, rect))
+                        {
+                            globalActiveWindowId = id;
+                        }
+                        else
+                        {
+                            if (globalActiveWindowId == id)
+                            {
+                                globalActiveWindowId = -1;
+                            }
+                        }
+                    }
+                    
+                    if (globalActiveWindowId != -1)
+                    {
+                        Rect menuRect = gui_get_window_menu_rect(globalActiveWindowId);
+                        if (gui_is_point_in_rect(globalMouseX, globalMouseY, menuRect))
+                        {
+                            cursorState = CURSOR_STATE_DRAGGING;
+                        }
+                    }
+                }
+                break;
+            }
+            
+            case CURSOR_STATE_DRAGGING:
+            {
+                if (globalActiveWindowId != -1)
+                {
+                    Window* window = &globalWindows[globalActiveWindowId];
+                    int dx = globalMouseX - lastCursorX;
+                    int dy = globalMouseY - lastCursorY;
+                    window->x += dx;
+                    window->y += dy;
+                }
+                
+                // if let go, stop
+                if (!(globalMouseState & 0x1))
+                {
+                    cursorState = CURSOR_STATE_NONE;
+                }
+                break;
             }
         }
         
-        if (windowDragging)
+        lastCursorX = globalMouseX;
+        lastCursorY = globalMouseY;
+        
+        // draw background
+        gfx_clear_buffer(&globalDesktop, 0x00000000);
+        
+        // draw windows
+        for (int id = 0; id < globalWindowCount; id++)
         {
-            int dx = (globalMouseX - lastMouseX);
-            int dy = (globalMouseY - lastMouseY);
-            window.x += dx;
-            window.y += dy;
+            if (globalActiveWindowId != id)
+            {
+                gui_draw_window(&globalDesktop, id);
+            }
         }
         
-        if (!(globalMouseState & 1))
-        {
-            windowDragging = false;
-        }
+        gui_draw_window(&globalDesktop, globalActiveWindowId);
         
-        lastMouseX = globalMouseX;
-        lastMouseY = globalMouseY;
-        
-        clear_buffer(&desktop, 0x00000000);
-        draw_window(&desktop, &window);
-        
-        draw_image(&desktop, &cursor, globalMouseX, globalMouseY, 1);
+        // draw cursor
+        gfx_draw_image(&globalDesktop, &cursorIcon, globalMouseX, globalMouseY, 1);
         
         unsigned int* screenPixels = (unsigned int*)screen.memory;
-        unsigned int* desktopPixels = (unsigned int*)desktop.memory;
-        for (int i = 0; i < desktop.width*desktop.height; i++)
+        unsigned int* desktopPixels = (unsigned int*)globalDesktop.memory;
+        for (int i = 0; i < screen.width*screen.height; i++)
         {
             screenPixels[i] = desktopPixels[i];
         }

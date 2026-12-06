@@ -159,10 +159,10 @@ static const char* exeptionMessages[] = {
 
 void exception_handler(InterruptFrame* frame)
 {
-    clear_buffer(&globalScreen, 0x00FF0000);
+    gfx_clear_buffer(&globalScreen, 0x00FF0000);
     
     const char* message = exeptionMessages[frame->vector];
-    draw_text(&globalScreen, message, 0, 0, 4, 0x00FFFFFF);
+    gfx_draw_text(&globalScreen, message, 0, 0, 4, 0x00FFFFFF);
     
     asm volatile("cli; hlt");
     while (true);
