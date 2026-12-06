@@ -2,9 +2,10 @@ bits 32
 
 section .bss
 align 16
-kernelStack.top:
-	resb 16 * 1024
+kernelStack:
 .bottom:
+	resb 16 * 1024
+.top:
 
 section .text
 extern kernel_main
@@ -40,9 +41,12 @@ extern irq_handler
 		cld
         push long 0
         push long %1
+		pushad
 		push esp
         call exception_handler
-		add esp, 12
+		add esp, 4
+		popad
+		add esp, 8
 		iret
 %endmacro
 
@@ -51,9 +55,12 @@ extern irq_handler
     isr%1:
 		cld
         push long %1
+		pushad
         push esp
         call exception_handler
-		add esp, 12
+		add esp, 4
+		popad
+		add esp, 8
 		iret
 %endmacro
 
@@ -63,9 +70,12 @@ extern irq_handler
 		cld
         push long 0
         push long %2
+		pushad
         push esp
 		call irq_handler
-		add esp, 12
+		add esp, 4
+		popad
+		add esp, 8
 		iret
 %endmacro
 

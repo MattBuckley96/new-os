@@ -166,8 +166,8 @@ static void draw_window(VideoBuffer* buffer, Window* window)
 }
 
 static int globalMouseState;
-static int globalMouseX;
-static int globalMouseY;
+static int globalMouseX = 0;
+static int globalMouseY = 0;
 
 static void mouse_interrupt_handler(InterruptFrame* frame)
 {
@@ -273,6 +273,7 @@ void kernel_main(VideoBuffer screen)
     window.y = 100;
     
     clear_buffer(&window.buffer, 0x00FFFFFF);
+    draw_text(&window.buffer, "This is a test.", 0, 0, 2, 0x00000000);
     
     int lastMouseX = globalMouseX;
     int lastMouseY = globalMouseY;

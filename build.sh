@@ -4,6 +4,7 @@ cat stage1.bin stage2.bin > boot.bin
 
 nasm -f elf32 kernel/kernel_entry.asm -o kernel_entry.o
 clang --target=i386-elf-none-pc -m32 -c kernel/kernel.c -o kernel.o
+# i386-elf-gcc -m32 -c kernel/kernel.c -o kernel.o
 ld -m elf_i386 --oformat binary -Tkernel/kernel.ld -nostdlib kernel_entry.o kernel.o -o kernel.bin
 cat boot.bin kernel.bin > new_os.bin
 

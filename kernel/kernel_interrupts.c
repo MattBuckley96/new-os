@@ -16,10 +16,18 @@ typedef struct {
 } IdtDesc;
 
 typedef struct {
+    unsigned int edi;
+    unsigned int esi;
+    unsigned int ebp;
+    unsigned int esp;
+    unsigned int ebx;
+    unsigned int edx;
+    unsigned int ecx;
+    unsigned int eax;
     unsigned int vector;
     unsigned int errorCode;
     unsigned int eip; 
-    unsigned int cs; 
+    unsigned int cs;
     unsigned int eflags;
 } InterruptFrame;
 
@@ -151,10 +159,10 @@ static const char* exeptionMessages[] = {
 
 void exception_handler(InterruptFrame* frame)
 {
-    clear_buffer(&globalScreen, 0xFFFF0000);
+    clear_buffer(&globalScreen, 0x00FF0000);
     
     const char* message = exeptionMessages[frame->vector];
-    draw_text(&globalScreen, message, 0, 0, 4, 0xFFFFFFFF);
+    draw_text(&globalScreen, message, 0, 0, 4, 0x00FFFFFF);
     
     asm volatile("cli; hlt");
     while (true);
@@ -176,7 +184,7 @@ void irq_handler(InterruptFrame* frame)
     outb(0x20, 0x20);
 }
 
-void install_irq(int irq, IrqHandler handler)
+static void install_irq(int irq, IrqHandler handler)
 {
     if (irq < 16)
     {
