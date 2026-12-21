@@ -164,6 +164,8 @@ void exception_handler(InterruptFrame* frame)
     const char* message = exeptionMessages[frame->vector];
     gfx_draw_text(&globalScreen, message, 0, 0, 4, 0x00FFFFFF);
     
+    // TODO: better error messages
+    
     asm volatile("cli; hlt");
     while (true);
 }

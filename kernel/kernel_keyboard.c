@@ -1,0 +1,98 @@
+#define KEYBOARD_BUFFER_SIZE 32
+
+static char globalKeyboardBuffer[KEYBOARD_BUFFER_SIZE];
+static int globalKeyboardBufferPos;
+static bool globalIsShiftDown;
+
+void keyboard_interrupt_handler(InterruptFrame* frame)
+{
+    static const char lowercase[] = {
+        0,    27, '1', '2',  '3',  '4', '5',  '6',
+        '7',  '8', '9', '0',  '-',  '=', '\b', '\t',
+        'q',  'w', 'e', 'r',  't',  'y', 'u',  'i',
+        'o',  'p', '[', ']',  '\n',  0,  'a',  's',
+        'd',  'f', 'g', 'h',  'j',  'k', 'l',  ';',
+        '\'', '`',  0,  '\\', 'z',  'x', 'c',  'v',
+        'b',  'n', 'm', ',',  '.',  '/',  0,   '*',
+        0,   ' ',
+    };
+    
+    static const char uppercase[] = {
+        0,    27, '!', '@',  '#',  '$', '%',  '^',
+        '&',  '*', '(', ')',  '_',  '+', '\b', '\t',
+        'Q',  'W', 'E', 'R',  'T',  'Y', 'U',  'I',
+        'O',  'P', '{', '}',  '\n',  0,  'A',  'S',
+        'D',  'F', 'G', 'H',  'J',  'K', 'L',  ':',
+        '"',  '~',  0,  '|',  'Z',  'X', 'C',  'V',
+        'B',  'N', 'M', '<',  '>',  '?',  0,   '*',
+        0,   ' ',
+    };
+    
+    unsigned char byte = inb(0x60);
+    unsigned char scancode = byte & 0x7F;
+    unsigned char press = byte & 0x80;
+    
+    if (scancode >= sizeof(lowercase))
+    {
+        return;
+    }
+    
+    switch (scancode)
+    {
+        case 42: // shift
+        {
+            if (press == 0)
+            {
+                globalIsShiftDown = true;
+            }
+            else
+            {
+                globalIsShiftDown = false;
+            }
+            break;
+        }
+        
+        default:
+        {
+            if (press == 0)
+            {
+                const char* charTable = lowercase;
+                if (globalIsShiftDown)
+                {
+                    charTable = uppercase;
+                }
+                
+                globalKeyboardBuffer[globalKeyboardBufferPos] = charTable[scancode];
+                globalKeyboardBufferPos++;
+                break;
+            }
+        }
+    }
+    
+}
+
+void init_keyboard(void)
+{
+    for (int i = 0; i < KEYBOARD_BUFFER_SIZE; i++)
+    {
+        globalKeyboardBuffer[i] = 0;
+    }
+    globalKeyboardBufferPos = 0;
+    globalIsShiftDown = false;
+    
+    inb(0x60); // flush the buffer
+    install_irq(1, keyboard_interrupt_handler);
+}
+
+char keyboard_get_char(void)
+{
+    if (globalKeyboardBufferPos == 0)
+    {
+        return 0;
+    }
+    
+    globalKeyboardBufferPos--;
+    char result = globalKeyboardBuffer[globalKeyboardBufferPos];
+    globalKeyboardBuffer[globalKeyboardBufferPos] = 0;
+    return result;
+}

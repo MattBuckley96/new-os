@@ -1,7 +1,13 @@
+// TODO: make this faster
+//   - only redraw if that part of the screen has changed (dirty rects etc.)
+//   - vsync?
+
 #include "kernel_cursor_icon.h"
 
 #define GUI_MAX_WINDOWS 8
-#define GUI_WINDOW_BORDER_PX 4
+#define GUI_SCALE 1
+#define GUI_WINDOW_BORDER_PX (GUI_SCALE*2)
+#define GUI_WINDOW_MENU_HEIGHT ((GLYPH_HEIGHT + 4)*GUI_SCALE)
 
 typedef struct {
     int x;
@@ -17,11 +23,24 @@ typedef struct {
     int height;
 } Rect;
 
-// TODO: make global desktopState
-static Window globalWindows[GUI_MAX_WINDOWS];
-static int globalWindowCount;
-static VideoBuffer globalDesktop;
-static unsigned int globalActiveWindowId;
+typedef enum {
+    CURSOR_STATE_NONE,
+    CURSOR_STATE_DRAGGING,
+} CursorState;
+
+typedef struct {
+    Window windows[GUI_MAX_WINDOWS];
+    int windowCount;
+    unsigned int activeWindowId;
+    VideoBuffer screen;
+    CursorState cursorState;
+    int lastCursorX;
+    int lastCursorY;
+    VideoBuffer cursorIcon;
+    VideoBuffer wallpaper;
+} DesktopState;
+
+static DesktopState globalDesktop = {0};
 
 static inline bool gui_is_point_in_rect(int x, int y, Rect rect)
 {
@@ -38,7 +57,7 @@ static inline Rect gui_get_window_menu_rect(unsigned int windowId)
         return rect;
     }
     
-    Window* window = &globalWindows[windowId];
+    Window* window = &globalDesktop.windows[windowId];
     
     int windowBorderPx = GUI_WINDOW_BORDER_PX;
     
@@ -46,7 +65,7 @@ static inline Rect gui_get_window_menu_rect(unsigned int windowId)
     rect.x = window->x;
     rect.y = window->y;
     rect.width = window->buffer.width + (windowBorderPx*2);
-    rect.height = 24;
+    rect.height = GUI_WINDOW_MENU_HEIGHT;
     return rect;
 }
 
@@ -58,14 +77,14 @@ static inline Rect gui_get_window_rect(unsigned int windowId)
         return rect;
     }
     
-    Window* window = &globalWindows[windowId];
+    Window* window = &globalDesktop.windows[windowId];
     
     int windowBorderPx = GUI_WINDOW_BORDER_PX;
     
     rect.x = window->x;
     rect.y = window->y;
     rect.width = window->buffer.width + (windowBorderPx*2);
-    rect.height = window->buffer.height + (windowBorderPx*2) + 24;
+    rect.height = window->buffer.height + (windowBorderPx*2) + GUI_WINDOW_MENU_HEIGHT;
     return rect;
 }
 
@@ -76,7 +95,7 @@ static void gui_draw_window(VideoBuffer* buffer, unsigned int windowId)
         return;
     }
     
-    Window* window = &globalWindows[windowId];
+    Window* window = &globalDesktop.windows[windowId];
     
     int windowBorderPx = GUI_WINDOW_BORDER_PX;
     
@@ -84,20 +103,30 @@ static void gui_draw_window(VideoBuffer* buffer, unsigned int windowId)
     
     // draw the menu bar
     int windowMenuBarWidth = windowTotalWidth;
-    int windowMenuBarHeight = 24;
+    int windowMenuBarHeight = GUI_WINDOW_MENU_HEIGHT;
     int windowMenuBarX = window->x;
     int windowMenuBarY = window->y;
     
     // 0x0086CED2
 #if 0
-    gfx_draw_rect(buffer,
-                  windowMenuBarX, windowMenuBarY,
-                  windowMenuBarWidth, windowMenuBarHeight,
-                  0x0086CED2);
+    if (windowId == globalDesktop.activeWindowId)
+    {
+        gfx_draw_rect(buffer,
+                      windowMenuBarX, windowMenuBarY,
+                      windowMenuBarWidth, windowMenuBarHeight,
+                      0x0086CED2);
+    }
+    else
+    {
+        gfx_draw_rect(buffer,
+                      windowMenuBarX, windowMenuBarY,
+                      windowMenuBarWidth, windowMenuBarHeight,
+                      0x00B9B9B9);
+    }
 #endif
     
 #if 1
-    if (windowId == globalActiveWindowId)
+    if (windowId == globalDesktop.activeWindowId)
     {
         gfx_draw_gradient(buffer,
                           windowMenuBarX, windowMenuBarY,
@@ -115,9 +144,9 @@ static void gui_draw_window(VideoBuffer* buffer, unsigned int windowId)
     
     gfx_draw_text(buffer,
                   window->title,
-                  windowMenuBarX + windowBorderPx + 2,
-                  windowMenuBarY + 4,
-                  2,
+                  windowMenuBarX + windowBorderPx + (GUI_SCALE),
+                  windowMenuBarY + (2*GUI_SCALE),
+                  GUI_SCALE,
                   0x00FFFFFF);
     
     // draw the window frame
@@ -148,24 +177,143 @@ static void gui_draw_window(VideoBuffer* buffer, unsigned int windowId)
 
 unsigned int gui_create_window(int width, int height, const char* title)
 {
-    if (globalWindowCount >= GUI_MAX_WINDOWS)
+    if (globalDesktop.windowCount >= GUI_MAX_WINDOWS)
     {
         // TODO: maybe make this 0 instead of -1
         return -1;
     }
     
-    int windowIndex = globalWindowCount++;
+    // TODO: eventually gonna have to find a free slot
+    int windowIndex = globalDesktop.windowCount++;
     
-    Window* window = &globalWindows[windowIndex];
+    Window* window = &globalDesktop.windows[windowIndex];
     window->title = title;
     window->buffer.width = width;
     window->buffer.height = height;
     Rect windowRect = gui_get_window_rect(windowIndex);
-    window->x = (globalDesktop.width/2) - (windowRect.width/2);
-    window->y = (globalDesktop.height/2) - (windowRect.height/2);
+    window->x = (globalDesktop.screen.width/2) - (windowRect.width/2);
+    window->y = (globalDesktop.screen.height/2) - (windowRect.height/2);
     
     window->buffer.memory = kernel_alloc(window->buffer.width*window->buffer.height*4);
-    globalActiveWindowId = windowIndex;
+    globalDesktop.activeWindowId = windowIndex;
     
     return windowIndex;
+}
+
+static void init_desktop(DesktopState* desktop, int width, int height)
+{
+    // screen
+    desktop->screen.width = width;
+    desktop->screen.height = height;
+    desktop->screen.memory = kernel_alloc(width*height*4);
+    desktop->activeWindowId = -1;
+    
+    // wallpaper
+    desktop->wallpaper.width = width;
+    desktop->wallpaper.height = height;
+    desktop->wallpaper.memory = kernel_alloc(width*height*4);
+    for (int y = 0; y < desktop->wallpaper.height; y++)
+    {
+        for (int x = 0; x < desktop->wallpaper.width; x++)
+        {
+            //unsigned int color = 0x00008672;
+            unsigned int color = 0x00257178;
+            
+            if ((((x/100) + (y/100)) % 2) == 0)
+            {
+                //color = 0x00007B6D;
+                color = 0x00013A50;
+            }
+            
+            gfx_draw_pixel(&desktop->wallpaper, x, y, color);
+        }
+    }
+    
+    // cursor
+    desktop->cursorIcon.width = CURSOR_ICON_WIDTH;
+    desktop->cursorIcon.height = CURSOR_ICON_HEIGHT;
+    desktop->cursorIcon.memory = (void*)CURSOR_ICON_DATA;
+    desktop->cursorState = CURSOR_STATE_NONE;
+    desktop->lastCursorX = globalMouseX;
+    desktop->lastCursorY = globalMouseY;
+}
+
+void update_desktop(DesktopState* desktop)
+{
+    // update cursor
+    switch (desktop->cursorState)
+    {
+        case CURSOR_STATE_NONE:
+        {
+            if (globalMouseState & 0x1)
+            {
+                for (int id = 0; id < desktop->windowCount; id++)
+                {
+                    Rect rect = gui_get_window_rect(id);
+                    if (gui_is_point_in_rect(globalMouseX, globalMouseY, rect))
+                    {
+                        desktop->activeWindowId = id;
+                    }
+                    else
+                    {
+                        if (desktop->activeWindowId == id)
+                        {
+                            desktop->activeWindowId = -1;
+                        }
+                    }
+                }
+                
+                if (desktop->activeWindowId != -1)
+                {
+                    Rect menuRect = gui_get_window_menu_rect(desktop->activeWindowId);
+                    if (gui_is_point_in_rect(globalMouseX, globalMouseY, menuRect))
+                    {
+                        desktop->cursorState = CURSOR_STATE_DRAGGING;
+                    }
+                }
+            }
+            break;
+        }
+        
+        case CURSOR_STATE_DRAGGING:
+        {
+            if (desktop->activeWindowId != -1)
+            {
+                Window* window = &desktop->windows[desktop->activeWindowId];
+                int dx = globalMouseX - desktop->lastCursorX;
+                int dy = globalMouseY - desktop->lastCursorY;
+                window->x += dx;
+                window->y += dy;
+            }
+            
+            // if let go, stop
+            if (!(globalMouseState & 0x1))
+            {
+                desktop->cursorState = CURSOR_STATE_NONE;
+            }
+            break;
+        }
+    }
+    
+    desktop->lastCursorX = globalMouseX;
+    desktop->lastCursorY = globalMouseY;
+}
+
+void draw_desktop(DesktopState* desktop)
+{
+    // draw background
+    gfx_blit_buffer(&desktop->screen, &desktop->wallpaper, 0, 0);
+    
+    // draw windows
+    for (int id = 0; id < globalDesktop.windowCount; id++)
+    {
+        if (globalDesktop.activeWindowId != id)
+        {
+            gui_draw_window(&desktop->screen, id);
+        }
+    }
+    gui_draw_window(&desktop->screen, desktop->activeWindowId);
+    
+    // draw cursor
+    gfx_draw_image(&desktop->screen, &desktop->cursorIcon, globalMouseX, globalMouseY, 1);
 }

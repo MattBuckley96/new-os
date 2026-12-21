@@ -1,4 +1,7 @@
-#include "kernel_font.h"
+// TODO: Read this: https://jmarlin.github.io/wsbe/
+
+//#include "kernel_font_8x8.h"
+#include "kernel_font_8x16.h"
 
 typedef struct {
     int width;
@@ -7,7 +10,7 @@ typedef struct {
 } VideoBuffer;
 
 // TODO: try and not make this global
-static VideoBuffer globalScreen;
+static VideoBuffer globalScreen = {0};
 
 static float lerp(int x, int y, float t)
 {
@@ -50,12 +53,12 @@ static void gfx_draw_glyph(VideoBuffer* buffer, char c,
     for (int row = 0; row < scaledGlyphHeight; row++)
     {
         int glyphY = row / scale;
-        unsigned char byte = GLYPH_DATA[c][glyphY];
+        unsigned char byte = GLYPH_DATA[(unsigned char)c][glyphY];
         
         for (int bit = 0; bit < scaledGlyphWidth; bit++)
         {
             int glpyhX = bit / scale;
-            int bitPos = glpyhX;
+            int bitPos = 7 - glpyhX;
             bool bitIsOne = (byte >> bitPos) & 1;
             
             if (bitIsOne)
@@ -75,20 +78,21 @@ static void gfx_draw_text(VideoBuffer* buffer, const char* text,
     {
         if (*text == '\n')
         {
-            y += 10*scale;
+            y += GLYPH_HEIGHT*scale;
             x = 0;
             text++;
             continue;
         }
         
         gfx_draw_glyph(buffer, *text++, x, y, scale, color);
-        x += 8*scale;
+        x += GLYPH_WIDTH*scale;
     }
 }
 
 static void gfx_draw_rect(VideoBuffer* buffer, int x, int y, 
                           int width, int height, unsigned int color)
 {
+    // TODO: make this faster?
     for (int rectY = 0; rectY < height; rectY++)
     {
         for (int rectX = 0; rectX < width; rectX++)
