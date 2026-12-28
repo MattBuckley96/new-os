@@ -3,6 +3,12 @@ typedef struct {
     unsigned int color;
 } ConsoleEntry;
 
+typedef enum {
+    CONSOLE_STATE_PROMPT,
+    CONSOLE_STATE_INPUT,
+    CONSOLE_STATE_OUTPUT,
+} ConsoleState;
+
 typedef struct {
     int cursorX;
     int cursorY;
@@ -10,9 +16,37 @@ typedef struct {
     int height;
     unsigned int currentColor;
     ConsoleEntry* buffer;
+    ConsoleState state;
+    int maxInputLength;
+    int inputLength;
+    unsigned int inputPos;
+    char* input;
 } Console;
 
-static Console globalConsole = {0};
+#define ARRAY_LENGTH(array) (sizeof((array))/sizeof((array)[0]))
+
+static int compare_strings(const char* a, const char* b)
+{
+    while (*a && *b && *a == *b)
+    {
+        a++;
+        b++;
+    }
+    
+    int result = ((int)*a) - ((int)*b);
+    return result;
+}
+
+static int string_length(const char* string)
+{
+    int result = 0;
+    while (*string)
+    {
+        string++;
+        result++;
+    }
+    return result;
+}
 
 static void console_putchar(Console* console, char c)
 {
@@ -29,9 +63,10 @@ static void console_putchar(Console* console, char c)
         
         case '\b':
         {
+            console->cursorX--;
+            index = console->cursorX + (console->cursorY*console->width);
             console->buffer[index].c = ' ';
             console->buffer[index].color = console->currentColor;
-            console->cursorX--;
             break;
         }
         
@@ -54,6 +89,27 @@ static void console_putchar(Console* console, char c)
         console->cursorX = (console->width - 1);
         console->cursorY--;
     }
+    
+    if (console->cursorY >= console->height)
+    {
+        for (int y = 0; y < console->height; y++)
+        {
+            for (int x = 0; x < console->width; x++)
+            {
+                int index = x + (y*console->width);
+                int indexAbove = x + ((y - 1)*console->width);
+                console->buffer[indexAbove] = console->buffer[index];
+            }
+        }
+        
+        console->cursorY = console->height - 1;
+        for (int x = 0; x < console->width; x++)
+        {
+            int index = x + (console->cursorY*console->width);
+            console->buffer[index].c = ' ';
+            console->buffer[index].color = console->currentColor;
+        }
+    }
 }
 
 static void console_print(Console* console, const char* text)
@@ -64,38 +120,7 @@ static void console_print(Console* console, const char* text)
     }
 }
 
-static void init_console(Console* console)
-{
-    globalConsole.cursorX = 0;
-    globalConsole.cursorY = 0;
-    globalConsole.currentColor = 0x00FFFFFF;
-    globalConsole.width = 80;
-    globalConsole.height = 25;
-    int bytes = globalConsole.width*globalConsole.height*sizeof(ConsoleEntry);
-    globalConsole.buffer = kernel_alloc(bytes);
-}
-
-static void draw_console(VideoBuffer* buffer, Console* console)
-{
-    gfx_clear_buffer(buffer, 0x00000000);
-    
-    for (int charY = 0; charY < console->height; charY++)
-    {
-        for (int charX = 0; charX < console->width; charX++)
-        {
-            int index = charX + (charY*console->width);
-            
-            gfx_draw_glyph(buffer, 
-                           console->buffer[index].c,
-                           charX*GLYPH_WIDTH, charY*GLYPH_HEIGHT, 
-                           1, console->buffer[index].color);
-        }
-    }
-    
-    gfx_draw_rect(buffer, console->cursorX*GLYPH_WIDTH, console->cursorY*GLYPH_HEIGHT, GLYPH_WIDTH, GLYPH_HEIGHT, 0x00FFFFFF);
-}
-
-void console_put_number(Console* console, int number, int base, bool isSigned)
+static void console_put_number(Console* console, int number, int base, bool isSigned)
 {
     const char* digits = "0123456789ABCDEF";
     
@@ -142,10 +167,13 @@ void console_put_number(Console* console, int number, int base, bool isSigned)
     }
 }
 
-void console_printf(Console* console, const char* format, ...)
+static void console_printf(Console* console, const char* format, ...)
 {
-    // TODO: make sure all variables are aligned to the stack (4 bytes)
+    // TODO: make sure all variables are actually aligned to the stack (4 bytes)
     int* arg = ((int*)&format) + 1;
+    
+    char* args;
+    __builtin_va_start(args, format); // needed for this to work with optimizations on, why?
     
     while (*format)
     {
@@ -195,6 +223,15 @@ void console_printf(Console* console, const char* format, ...)
                         break;
                     }
                     
+                    case 'u':
+                    case 'U':
+                    {
+                        console_put_number(console, (unsigned int)*arg, 10, false);
+                        arg++;
+                        format++;
+                        break;
+                    }
+                    
                     break;
                 }
                 
@@ -209,4 +246,156 @@ void console_printf(Console* console, const char* format, ...)
             }
         }
     }
+}
+
+static void clear_console(Console* console)
+{
+    for (int i = 0; i < console->width*console->height; i++)
+    {
+        console->buffer[i].c = ' ';
+        console->buffer[i].color = console->currentColor;
+    }
+    console->cursorX = 0;
+    console->cursorY = 0;
+}
+
+static void init_console(Console* console)
+{
+    console->cursorX = 0;
+    console->cursorY = 0;
+    console->currentColor = 0x00FFFFFF;
+    console->width = 80;
+    console->height = 25;
+    int bytes = console->width*console->height*sizeof(ConsoleEntry);
+    console->buffer = kernel_alloc(bytes);
+    console->state = CONSOLE_STATE_PROMPT;
+    console->maxInputLength = 128;
+    console->inputPos = 0;
+    console->input = kernel_alloc(console->maxInputLength*sizeof(char));
+    clear_console(console);
+}
+
+static void update_console(Console* console)
+{
+    switch (console->state)
+    {
+        case CONSOLE_STATE_PROMPT:
+        {
+            console_printf(console, "[Console]# ");
+            console->state = CONSOLE_STATE_INPUT;
+            break;
+        }
+        
+        case CONSOLE_STATE_INPUT:
+        {
+            char c = keyboard_get_char();
+            while (c > 0)
+            {
+                if (c == '\n')
+                {
+                    console_putchar(console, c);
+                    console->input[console->inputPos] = '\0';
+                    console->state = CONSOLE_STATE_OUTPUT;
+                    break;
+                }
+                
+                if (c == '\b')
+                {
+                    if (console->inputPos > 0)
+                    {
+                        console->inputPos--;
+                        console->input[console->inputPos] = '\0';
+                        console_putchar(console, c);
+                    }
+                }
+                else
+                {
+                    if (console->inputPos < console->maxInputLength)
+                    {
+                        console->input[console->inputPos++] = c;
+                    }
+                    console_putchar(console, c);
+                }
+                
+                c = keyboard_get_char();
+                
+            }
+            
+            const char* commands[] = {
+                "clear",
+                "shutdown",
+            };
+            
+            // check for highlight
+            for (int commandIndex = 0; commandIndex < ARRAY_LENGTH(commands); commandIndex++)
+            {
+                if (compare_strings(console->input, commands[commandIndex]) == 0)
+                {
+                    for (int i = 0 ; i <= string_length(commands[commandIndex]); i++)
+                    {
+                        int index = (console->cursorX - i) + (console->cursorY*console->width);
+                        console->buffer[index].color = 0x00FFFFFF;
+                    }
+                    break;
+                }
+                else
+                {
+                    for (int i = 0; i <= console->inputPos; i++)
+                    {
+                        int index = (console->cursorX - i) + (console->cursorY*console->width);
+                        console->buffer[index].color = console->currentColor;
+                    }
+                }
+            }
+            
+            break;
+        }
+        
+        case CONSOLE_STATE_OUTPUT:
+        {
+            if (console->inputPos > 0)
+            {
+                console_printf(console, "%s: huh?\n", console->input);
+                console->inputPos = 0;
+            }
+            
+            if (compare_strings(console->input, "clear") == 0)
+            {
+                clear_console(console);
+            }
+            
+            if (compare_strings(console->input, "shutdown") == 0)
+            {
+                outw(0x604, 0x2000);
+            }
+            
+            for (int i = 0; i < console->maxInputLength; i++)
+            {
+                console->input[i] = 0;
+            }
+            
+            console->state = CONSOLE_STATE_PROMPT;
+            break;
+        }
+    }
+}
+
+static void draw_console(VideoBuffer* buffer, Console* console)
+{
+    gfx_clear_buffer(buffer, 0x00000000);
+    
+    for (int charY = 0; charY < console->height; charY++)
+    {
+        for (int charX = 0; charX < console->width; charX++)
+        {
+            int index = charX + (charY*console->width);
+            
+            gfx_draw_glyph(buffer, 
+                           console->buffer[index].c,
+                           charX*GLYPH_WIDTH, charY*GLYPH_HEIGHT, 
+                           1, console->buffer[index].color);
+        }
+    }
+    
+    gfx_draw_rect(buffer, console->cursorX*GLYPH_WIDTH, console->cursorY*GLYPH_HEIGHT, GLYPH_WIDTH, GLYPH_HEIGHT, 0x00FFFFFF);
 }

@@ -15,7 +15,18 @@ void* memset(void* address, int value, unsigned int size)
     return address;
 }
 
-#define ALIGN_UP(n, align) ((n) + ((align) - 1) & ~((align) - 1))
+static unsigned int rdtsc(void)
+{
+    unsigned int high;
+    unsigned int low;
+    
+    asm volatile("rdtsc" : "=a"(low), "=d"(high) :: "memory");
+    
+    unsigned int result = low;
+    return result;
+}
+
+#define ALIGN_UP(n, align) ((n) + ((align) - 1) & ~((align) - 1)) 
 
 static void* kernel_alloc(unsigned int size)
 {
@@ -39,6 +50,18 @@ static unsigned char inb(unsigned short port)
 static void outb(unsigned short port, unsigned char value)
 {
     asm volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static unsigned short inw(unsigned short port)
+{
+    unsigned short result;
+    asm volatile("inw %1, %0" : "=a"(result) : "Nd"(port));
+    return result;
+}
+
+static void outw(unsigned short port, unsigned short value)
+{
+    asm volatile("outw %0, %1" : : "a"(value), "Nd"(port));
 }
 
 static void ata_wait_bsy_rdy(void)
@@ -97,27 +120,26 @@ void kernel_main(VideoBuffer screen)
     // HACK: fake the keyboard irq so that mouse doesnt complain
     install_irq(1, keyboard_interrupt_handler);
     
-    init_desktop(&globalDesktop, screen.width, screen.height);
+    gui_init_desktop(&globalDesktop, screen.width, screen.height);
     
     // console
-    init_console(&globalConsole);
-    unsigned int window = gui_create_window(globalConsole.width*GLYPH_WIDTH,
-                                            globalConsole.height*GLYPH_HEIGHT,
+    Console console = {0};
+    init_console(&console);
+    unsigned int window = gui_create_window(console.width*GLYPH_WIDTH,
+                                            console.height*GLYPH_HEIGHT,
                                             "Console");
-    VideoBuffer* windowBuffer = &globalDesktop.windows[window].buffer;
+    VideoBuffer* windowBuffer = gui_get_window_buffer(window);
+    console.currentColor = 0x00BEBEBE;
     
     while (true)
     {
-        char c = keyboard_get_char();
-        while (c > 0)
-        {
-            console_putchar(&globalConsole, c);
-            c = keyboard_get_char();
-        }
-        draw_console(windowBuffer, &globalConsole);
+        update_console(&console);
+        draw_console(windowBuffer, &console);
         
-        update_desktop(&globalDesktop);
-        draw_desktop(&globalDesktop);
+        gui_update_desktop(&globalDesktop);
+        
+        unsigned int cyclesBefore = rdtsc();
+        gui_draw_desktop(&globalDesktop);
         
         unsigned int* screenPixels = (unsigned int*)screen.memory;
         unsigned int* desktopPixels = (unsigned int*)globalDesktop.screen.memory;
@@ -125,6 +147,19 @@ void kernel_main(VideoBuffer screen)
         {
             screenPixels[i] = desktopPixels[i];
         }
+        
+        unsigned int cyclesAfter = rdtsc();
+        unsigned int elapsed = cyclesAfter - cyclesBefore;
+#if 0
+        for (int i = 0; i < console.width*console.height; i++)
+        {
+            console.buffer[i].c = ' ';
+            console.buffer[i].color = console.currentColor;
+            console.cursorX = 0;
+            console.cursorY = 0;
+        }
+        console_printf(&console, "Copy speed: %uM cycles\n", (elapsed/1000/1000));
+#endif
     }
     
     asm volatile("hlt");

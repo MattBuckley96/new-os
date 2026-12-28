@@ -3,8 +3,10 @@
 static char globalKeyboardBuffer[KEYBOARD_BUFFER_SIZE];
 static int globalKeyboardBufferPos;
 static bool globalIsShiftDown;
+static bool globalIsAltDown;
+static unsigned char globalScancode;
 
-void keyboard_interrupt_handler(InterruptFrame* frame)
+static void keyboard_interrupt_handler(InterruptFrame* frame)
 {
     static const char lowercase[] = {
         0,    27, '1', '2',  '3',  '4', '5',  '6',
@@ -32,6 +34,8 @@ void keyboard_interrupt_handler(InterruptFrame* frame)
     unsigned char scancode = byte & 0x7F;
     unsigned char press = byte & 0x80;
     
+    globalScancode = scancode;
+    
     if (scancode >= sizeof(lowercase))
     {
         return;
@@ -48,6 +52,19 @@ void keyboard_interrupt_handler(InterruptFrame* frame)
             else
             {
                 globalIsShiftDown = false;
+            }
+            break;
+        }
+        
+        case 56: // left alt
+        {
+            if (press == 0)
+            {
+                globalIsAltDown = true;
+            }
+            else
+            {
+                globalIsAltDown = false;
             }
             break;
         }
@@ -71,7 +88,7 @@ void keyboard_interrupt_handler(InterruptFrame* frame)
     
 }
 
-void init_keyboard(void)
+static void init_keyboard(void)
 {
     for (int i = 0; i < KEYBOARD_BUFFER_SIZE; i++)
     {
@@ -79,12 +96,13 @@ void init_keyboard(void)
     }
     globalKeyboardBufferPos = 0;
     globalIsShiftDown = false;
+    globalIsAltDown = false;
     
     inb(0x60); // flush the buffer
     install_irq(1, keyboard_interrupt_handler);
 }
 
-char keyboard_get_char(void)
+static char keyboard_get_char(void)
 {
     if (globalKeyboardBufferPos == 0)
     {

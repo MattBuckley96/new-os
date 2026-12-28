@@ -72,8 +72,6 @@ static void gfx_draw_glyph(VideoBuffer* buffer, char c,
 static void gfx_draw_text(VideoBuffer* buffer, const char* text, 
                           int x, int y, int scale, unsigned int color)
 {
-    int xoffset = 0;
-    
     while (*text)
     {
         if (*text == '\n')
@@ -103,7 +101,7 @@ static void gfx_draw_rect(VideoBuffer* buffer, int x, int y,
 }
 
 static void gfx_draw_image(VideoBuffer* buffer, VideoBuffer* image, 
-                           int x, int y, int scale)
+                           int x, int y, float scale)
 {
     int scaledImageWidth = image->width*scale;
     int scaledImageHeight = image->height*scale;
