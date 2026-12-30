@@ -23,6 +23,12 @@ typedef struct {
     char* input;
 } Console;
 
+static const char* globalCommands[] = {
+    "clear",
+    "help",
+    "shutdown",
+};
+
 #define ARRAY_LENGTH(array) (sizeof((array))/sizeof((array)[0]))
 
 static int compare_strings(const char* a, const char* b)
@@ -321,17 +327,12 @@ static void update_console(Console* console)
                 
             }
             
-            const char* commands[] = {
-                "clear",
-                "shutdown",
-            };
-            
             // check for highlight
-            for (int commandIndex = 0; commandIndex < ARRAY_LENGTH(commands); commandIndex++)
+            for (int commandIndex = 0; commandIndex < ARRAY_LENGTH(globalCommands); commandIndex++)
             {
-                if (compare_strings(console->input, commands[commandIndex]) == 0)
+                if (compare_strings(console->input, globalCommands[commandIndex]) == 0)
                 {
-                    for (int i = 0 ; i <= string_length(commands[commandIndex]); i++)
+                    for (int i = 0 ; i <= string_length(globalCommands[commandIndex]); i++)
                     {
                         int index = (console->cursorX - i) + (console->cursorY*console->width);
                         console->buffer[index].color = 0x00FFFFFF;
@@ -355,24 +356,37 @@ static void update_console(Console* console)
         {
             if (console->inputPos > 0)
             {
-                console_printf(console, "%s: huh?\n", console->input);
-                console->inputPos = 0;
+                if (compare_strings(console->input, "clear") == 0)
+                {
+                    clear_console(console);
+                } 
+                else if (compare_strings(console->input, "shutdown") == 0)
+                {
+                    outw(0x604, 0x2000);
+                }
+                else if (compare_strings(console->input, "help") == 0)
+                {
+                    console_printf(console, "Available commands:\n");
+                    
+                    console->currentColor = 0x00FFFFFF;
+                    for (int i = 0; i < ARRAY_LENGTH(globalCommands); i++)
+                    {
+                        console_printf(console, "%s\n", globalCommands[i]);
+                    }
+                }
+                else
+                {
+                    console_printf(console, "%s: huh?\n", console->input);
+                }
             }
             
-            if (compare_strings(console->input, "clear") == 0)
-            {
-                clear_console(console);
-            }
-            
-            if (compare_strings(console->input, "shutdown") == 0)
-            {
-                outw(0x604, 0x2000);
-            }
-            
+            // clear input
             for (int i = 0; i < console->maxInputLength; i++)
             {
                 console->input[i] = 0;
             }
+            console->inputPos = 0;
+            console->currentColor = 0x00BEBEBE;
             
             console->state = CONSOLE_STATE_PROMPT;
             break;

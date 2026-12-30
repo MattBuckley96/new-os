@@ -1,7 +1,8 @@
 #define KEYBOARD_BUFFER_SIZE 32
 
 static char globalKeyboardBuffer[KEYBOARD_BUFFER_SIZE];
-static int globalKeyboardBufferPos;
+static int globalKeyboardBufferHeadIndex;
+static int globalKeyboardBufferTailIndex;
 static bool globalIsShiftDown;
 static bool globalIsAltDown;
 static unsigned char globalScancode;
@@ -79,8 +80,9 @@ static void keyboard_interrupt_handler(InterruptFrame* frame)
                     charTable = uppercase;
                 }
                 
-                globalKeyboardBuffer[globalKeyboardBufferPos] = charTable[scancode];
-                globalKeyboardBufferPos++;
+                globalKeyboardBuffer[globalKeyboardBufferHeadIndex] = charTable[scancode];
+                globalKeyboardBufferHeadIndex = ((globalKeyboardBufferHeadIndex + 1) 
+                                                 % KEYBOARD_BUFFER_SIZE);
                 break;
             }
         }
@@ -94,7 +96,8 @@ static void init_keyboard(void)
     {
         globalKeyboardBuffer[i] = 0;
     }
-    globalKeyboardBufferPos = 0;
+    globalKeyboardBufferHeadIndex = 0;
+    globalKeyboardBufferTailIndex = 0;
     globalIsShiftDown = false;
     globalIsAltDown = false;
     
@@ -104,13 +107,13 @@ static void init_keyboard(void)
 
 static char keyboard_get_char(void)
 {
-    if (globalKeyboardBufferPos == 0)
+    if (globalKeyboardBufferHeadIndex == globalKeyboardBufferTailIndex)
     {
         return 0;
     }
     
-    globalKeyboardBufferPos--;
-    char result = globalKeyboardBuffer[globalKeyboardBufferPos];
-    globalKeyboardBuffer[globalKeyboardBufferPos] = 0;
+    char result = globalKeyboardBuffer[globalKeyboardBufferTailIndex];
+    globalKeyboardBufferTailIndex = ((globalKeyboardBufferTailIndex + 1) 
+                                     % KEYBOARD_BUFFER_SIZE);
     return result;
 }

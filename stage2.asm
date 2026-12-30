@@ -6,8 +6,8 @@ DATA_SEG equ gdtDataSegment - gdtStart
 
 ; TODO: kernel may end up becoming to large to fit under 0x7FFFF
 KERNEL_ENTRY_ADDRESS equ 0x10000
-VIDEO_WIDTH equ 1600
-VIDEO_HEIGHT equ 900
+VIDEO_WIDTH equ 1920
+VIDEO_HEIGHT equ 1080
 BPP equ 32
 
 start:
