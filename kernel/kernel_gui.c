@@ -277,7 +277,7 @@ static void gui_update_desktop(DesktopState* desktop)
                 {
                     Rect menuRect = gui_get_window_menu_rect(desktop->activeWindowId);
                     if (gui_is_point_in_rect(globalMouseX, globalMouseY, menuRect) ||
-                        globalIsAltDown)
+                        globalIsWindowKeyDown)
                     {
                         desktop->cursorState = CURSOR_STATE_DRAGGING;
                     }

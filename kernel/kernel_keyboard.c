@@ -5,6 +5,8 @@ static int globalKeyboardBufferHeadIndex;
 static int globalKeyboardBufferTailIndex;
 static bool globalIsShiftDown;
 static bool globalIsAltDown;
+static bool globalIsCtrlDown;
+static bool globalIsWindowKeyDown;
 static unsigned char globalScancode;
 
 static void keyboard_interrupt_handler(InterruptFrame* frame)
@@ -39,7 +41,11 @@ static void keyboard_interrupt_handler(InterruptFrame* frame)
     
     if (scancode >= sizeof(lowercase))
     {
-        return;
+        // HACK : keep the window key
+        if (scancode != 91)
+        {
+            return;
+        }
     }
     
     switch (scancode)
@@ -66,6 +72,32 @@ static void keyboard_interrupt_handler(InterruptFrame* frame)
             else
             {
                 globalIsAltDown = false;
+            }
+            break;
+        }
+        
+        case 29: // ctrl
+        {
+            if (press == 0)
+            {
+                globalIsCtrlDown = true;
+            }
+            else
+            {
+                globalIsCtrlDown = false;
+            }
+            break;
+        }
+        
+        case 91: // windows key
+        {
+            if (press == 0)
+            {
+                globalIsWindowKeyDown = true;
+            }
+            else
+            {
+                globalIsWindowKeyDown = false;
             }
             break;
         }

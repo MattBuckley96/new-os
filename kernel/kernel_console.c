@@ -307,11 +307,52 @@ static void update_console(Console* console)
                 
                 if (c == '\b')
                 {
-                    if (console->inputPos > 0)
+                    int backSpaceCount = 0;
+                    
+                    if (globalIsCtrlDown)
                     {
-                        console->inputPos--;
-                        console->input[console->inputPos] = '\0';
-                        console_putchar(console, c);
+                        // remove leading whitespace
+                        while (console->input[console->inputPos - 1] == ' ')
+                        {
+                            if (console->inputPos > 0)
+                            {
+                                console->inputPos--;
+                                console->input[console->inputPos] = 0;
+                                console_putchar(console, c);
+                            }
+                            else
+                            {
+                                break;
+                            }
+                        }
+                        
+                        int i;
+                        for (i = console->inputPos; i >= 0; i--)
+                        {
+                            if (console->input[i] == ' ')
+                            {
+                                if (i > 0)
+                                {
+                                    backSpaceCount--;
+                                }
+                                break;
+                            }
+                            backSpaceCount++;
+                        }
+                    }
+                    else
+                    {
+                        backSpaceCount = 1;
+                    }
+                    
+                    for (int i = 0; i < backSpaceCount; i++)
+                    {
+                        if (console->inputPos > 0)
+                        {
+                            console->inputPos--;
+                            console->input[console->inputPos] = 0;
+                            console_putchar(console, c);
+                        }
                     }
                 }
                 else
