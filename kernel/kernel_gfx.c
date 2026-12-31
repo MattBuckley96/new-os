@@ -6,6 +6,7 @@
 typedef struct {
     int width;
     int height;
+    int pitch;
     void* memory;
 } VideoBuffer;
 
@@ -25,9 +26,17 @@ static inline void gfx_draw_pixel(VideoBuffer* buffer, int x, int y, unsigned in
         return;
     }
     
+#if 1
     unsigned int* pixels = (unsigned int*)buffer->memory;
     int index = x + (y*buffer->width);
     pixels[index] = color;
+#endif
+    
+#if 0
+    unsigned int* pixel = (unsigned int*)((unsigned char*)buffer->memory + 
+                                          (y*buffer->pitch) + (x*4));
+    *pixel = color;
+#endif
 }
 
 static inline unsigned int gfx_get_pixel(VideoBuffer* buffer, int x, int y)

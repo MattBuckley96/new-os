@@ -6,8 +6,8 @@ DATA_SEG equ gdtDataSegment - gdtStart
 
 ; TODO: kernel may end up becoming to large to fit under 0x7FFFF
 KERNEL_ENTRY_ADDRESS equ 0x10000
-VIDEO_WIDTH equ 1920
-VIDEO_HEIGHT equ 1080
+VIDEO_WIDTH equ 1600
+VIDEO_HEIGHT equ 900
 BPP equ 32
 
 start:
@@ -100,15 +100,12 @@ find_suitable_video_mode:
 	mov ax, 0x2401
 	int 0x15
 	
-	mov al, 0xDD
-	out 0x64, al
-set_a20:
-	jmp .done
+check_a20:
 	in al, 0x92
-	test al, 2
+	test al,  0b00000010
 	jnz .done
-	or al, 2
-	and al, 0xFE
+	or al, 0b00000010
+	and al, 0b11111110
 	out 0x92, al
 .done:
 
@@ -312,7 +309,7 @@ modeInfoBlock:
 .winASegment: dw 0
 .winBSegment: dw 0
 .winFuncPtr: dd 0
-.bytesPerScanLine: dw 0
+.bytesPerScanline: dw 0
 .videoWidth: dw 0
 .videoHeight: dw 0
 .charWidth: db 0
@@ -323,7 +320,7 @@ modeInfoBlock:
 .memoryModel: db 0
 .bankSizeKB: db 0
 .numImagePages: db 0
-.reserved0: db 9
+.reserved0: db 1
 .redMaskSize: db 0
 .redFieldPosition: db 0
 .greenMaskSize: db 0
@@ -372,6 +369,8 @@ start32:
 	movzx eax, word [modeInfoBlock.videoWidth]
 	push eax
 	movzx eax, word [modeInfoBlock.videoHeight]
+	push eax
+	movzx eax, word [modeInfoBlock.linBytesPerScanline]
 	push eax
 
 	jmp KERNEL_ENTRY_ADDRESS

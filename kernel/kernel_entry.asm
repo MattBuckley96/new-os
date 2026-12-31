@@ -12,15 +12,17 @@ extern kernel_main
 
 global _start:
 _start:
-	pop ecx
-	pop ebx
-	pop eax
+	pop edx ; .pitch
+	pop ecx ; .height
+	pop ebx ; .width
+	pop eax ; .memory
 
 	mov esp, kernelStack.top
 	mov ebp, esp
 
 	; frontbuffer
 	push eax ; .memory
+	push edx ; .pitch
 	push ecx ; .height
 	push ebx ; .width
 	call kernel_main
